@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Grill Hub</title>
+  <meta name="description" content="One dashboard for Weber Connect grill temperatures and Chef iQ probes.">
+  <meta name="theme-color" content="#16130f">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <script>
+    // Home Assistant serves /local with a 31-day browser cache and service workers
+    // need HTTPS, so tag the stylesheet and every module with a per-visit version
+    // (via an import map) to make updates show up on the next page load.
+    (function () {
+      var v = Date.now().toString(36);
+      var mods = ['app', 'store', 'units', 'presets', 'analysis', 'alerts', 'chart',
+        'sources/homeassistant', 'sources/chefiq-ble', 'sources/chefiq-decoder', 'sources/demo'];
+      var imports = {};
+      mods.forEach(function (m) {
+        var u = new URL('js/' + m + '.js', location.href).href;
+        imports[u] = u + '?v=' + v;
+      });
+      document.write('<link rel="stylesheet" href="css/app.css?v=' + v + '">');
+      document.write('<script type="importmap">' + JSON.stringify({ imports: imports }) + '<\/script>');
+    })();
+  </script>
+  <noscript><link rel="stylesheet" href="css/app.css"></noscript>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3c3 5 8 8 8 15a8 8 0 0 1-16 0c0-4 2-6 4-8 0 3 1 5 3 5 0-5-2-8 1-12z" fill="currentColor"/></svg>
+      <h1>Grill Hub</h1>
+    </div>
+    <div id="sourcePills" class="pills" aria-live="polite"></div>
+    <button type="button" id="nextUp" class="next-up" hidden></button>
+    <div class="actions">
+      <div class="seg" role="group" aria-label="Temperature unit">
+        <button type="button" data-unit="F">°F</button>
+        <button type="button" data-unit="C">°C</button>
+      </div>
+      <button type="button" id="btnBig" class="icon-btn" aria-pressed="false" aria-label="Big numbers" title="Big numbers — readable from across the yard">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5M21 9V4h-5M3 15v5h5M21 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button type="button" id="btnSettings" class="icon-btn" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6.1-1.1-.1-1.1 2-1.6-2-3.4-2.4 1a8 8 0 0 0-1.9-1.1L15.8 3h-3.9l-.4 2.7a8 8 0 0 0-1.9 1.1l-2.4-1-2 3.4 2 1.6-.1 1.1.1 1.1-2 1.6 2 3.4 2.4-1c.6.5 1.2.8 1.9 1.1l.4 2.7h3.9l.4-2.7c.7-.3 1.3-.6 1.9-1.1l2.4 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section id="empty" class="empty" hidden>
+      <h2>All your grill temperatures in one place</h2>
+      <p>Grill Hub shows your <strong>Weber Connect</strong> grill and probes next to your <strong>Chef iQ</strong> wireless probes, with targets, time estimates, alerts and one shared graph.</p>
+      <div class="empty-actions">
+        <button type="button" class="btn primary" data-open="ha">Connect Home Assistant</button>
+        <button type="button" class="btn" data-action="ble-add">Add Chef iQ probe (Bluetooth)</button>
+        <button type="button" class="btn ghost" data-action="demo">Try the demo</button>
+      </div>
+      <p class="fine">Weber Connect readings are encrypted on Bluetooth, so they arrive through Home Assistant. Chef iQ probes can be read either way. See the README for setup.</p>
+    </section>
+
+    <section id="devices" class="devices" aria-label="Devices"></section>
+
+    <section id="chartPanel" class="panel chart-panel" hidden>
+      <div class="panel-head">
+        <h2>Cook graph</h2>
+        <div class="seg small" role="group" aria-label="Graph window" id="windowSeg">
+          <button type="button" data-win="5">5m</button>
+          <button type="button" data-win="30">30m</button>
+          <button type="button" data-win="60">1h</button>
+          <button type="button" data-win="180">3h</button>
+          <button type="button" data-win="360">6h</button>
+          <button type="button" data-win="0">All</button>
+        </div>
+      </div>
+      <div id="legend" class="legend"></div>
+      <canvas id="chart" class="chart" role="img" aria-label="Temperature history graph"></canvas>
+    </section>
+  </main>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+
+  <!-- Settings -->
+  <dialog id="dlgSettings" class="sheet">
+    <form method="dialog" class="sheet-body">
+      <header class="sheet-head"><h2>Settings</h2><button type="button" class="icon-btn" data-close aria-label="Close">✕</button></header>
+
+      <fieldset id="fsHa">
+        <legend>Home Assistant <span class="tag">Weber + Chef iQ</span></legend>
+        <p class="ha-login-note fine">✓ Using your Home Assistant login — nothing to set up here.</p>
+        <label class="ha-manual">Home Assistant URL<input id="haUrl" type="url" placeholder="http://homeassistant.local:8123" autocomplete="off"></label>
+        <label class="ha-manual">Long-lived access token (leave empty when opened from Home Assistant's sidebar)<input id="haToken" type="password" placeholder="Profile → Security → Long-lived access tokens" autocomplete="off"></label>
+        <details>
+          <summary>Advanced</summary>
+          <label>Integrations to read (comma-separated)<input id="haPlatforms" type="text" placeholder="chef_iq, weber_connect"></label>
+          <label>Extra temperature entities (one per line)<textarea id="haExtra" rows="3" placeholder="sensor.my_other_probe"></textarea></label>
+        </details>
+        <div class="row">
+          <button type="button" class="btn primary" data-action="ha-connect">Connect</button>
+          <button type="button" class="btn ghost" data-action="ha-disconnect">Disconnect</button>
+        </div>
+        <p id="haStatus" class="status"></p>
+        <p class="fine ha-manual">The token is stored only in this browser. Easiest setup: copy this app into Home Assistant's <code>www</code> folder and open it at <code>/local/grill-dashboard/</code>.</p>
+      </fieldset>
+
+      <fieldset id="fsBle">
+        <legend>Chef iQ over Bluetooth <span class="tag">no hub needed</span></legend>
+        <p class="fine">Reads the probe's broadcast directly, so the Chef iQ app can stay connected. Chrome on Android or desktop with the experimental Web Platform features flag on.</p>
+        <div class="row">
+          <button type="button" class="btn" data-action="ble-add">Add probe</button>
+          <button type="button" class="btn ghost" data-action="ble-forget">Forget probes</button>
+        </div>
+        <p id="bleStatus" class="status"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Alerts</legend>
+        <label class="check"><input type="checkbox" id="prefAlerts"> Alert when food reaches target or the grill leaves its range</label>
+        <label class="check"><input type="checkbox" id="prefSound"> Play a sound</label>
+        <label class="check"><input type="checkbox" id="prefWake"> Keep the screen on</label>
+        <label class="check"><input type="checkbox" id="prefDiag"> Show hardware sensors (case, chip)</label>
+        <div class="row"><button type="button" class="btn" data-action="test-alert">Test alert</button><button type="button" class="btn ghost" data-action="notif">Allow notifications</button></div>
+        <p id="notifStatus" class="status"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Session</legend>
+        <div class="row">
+          <button type="button" class="btn" data-action="csv">Export CSV</button>
+          <button type="button" class="btn ghost" data-action="clear">Clear graph</button>
+          <button type="button" class="btn ghost" data-action="demo" id="btnDemo">Start demo</button>
+        </div>
+      </fieldset>
+    </form>
+  </dialog>
+
+  <!-- Per-channel settings -->
+  <dialog id="dlgChannel" class="sheet">
+    <form method="dialog" class="sheet-body" id="channelForm">
+      <header class="sheet-head"><h2 id="chTitle">Probe</h2><button type="button" class="icon-btn" data-close aria-label="Close">✕</button></header>
+      <label>Name<input id="chAlias" type="text" maxlength="40"></label>
+      <div id="chFood" class="pick">
+        <div class="pick-head">
+          <span class="pick-label">What are you cooking?</span>
+          <div class="seg small" role="group" aria-label="Food" id="chGroups"></div>
+        </div>
+        <div id="chPresets" class="preset-grid"></div>
+        <div class="stepper">
+          <button type="button" class="icon-btn" data-step="-5" aria-label="5 degrees lower">−5</button>
+          <button type="button" class="icon-btn" data-step="-1" aria-label="1 degree lower">−1</button>
+          <label class="stepper-field"><span>Target (<span class="u"></span>)</span><input id="chTarget" type="number" inputmode="decimal" step="1" placeholder="none"></label>
+          <button type="button" class="icon-btn" data-step="1" aria-label="1 degree higher">+1</button>
+          <button type="button" class="icon-btn" data-step="5" aria-label="5 degrees higher">+5</button>
+        </div>
+        <button type="button" class="btn ghost small" id="chClearTarget">No target</button>
+        <p id="chUsda" class="fine warn" hidden></p>
+      </div>
+      <div id="chAmbient" class="pick">
+        <span class="pick-label">How are you cooking?</span>
+        <div id="chRanges" class="preset-grid"></div>
+        <div class="row two">
+          <label><span>Low alert (<span class="u"></span>)</span><input id="chMin" type="number" inputmode="decimal" step="1"></label>
+          <label><span>High alert (<span class="u"></span>)</span><input id="chMax" type="number" inputmode="decimal" step="1"></label>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="chHidden"> Hide this sensor</label>
+      <div class="row end">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button class="btn primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module">import './js/app.js';</script>
+</body>
+</html>

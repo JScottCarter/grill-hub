@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Secrets and local config: never commit these
+.env
+.env.*
+*.pem
+*.key
+secrets.yaml
+
+# Tools and editors
+.claude/
+.vscode/
+.idea/
+
+# OS clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Cook exports may contain your own device names
+*.csv
